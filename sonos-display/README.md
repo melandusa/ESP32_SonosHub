@@ -109,8 +109,8 @@ pio device monitor             # serielles Log, 115200 Baud
 
 Findet das Display beim Start kein gespeichertes WLAN (oder ist es nach 15 s nicht erreichbar),
 öffnet es den Hotspot **„SonosDisplay-Setup“**. Mit dem Handy verbinden, die Seite öffnet sich
-meist von selbst (sonst `192.168.4.1`). Unter „Configure WiFi“ WLAN und Passwort eingeben,
-darunter optional:
+meist von selbst (sonst `192.168.4.1`). Unter „Configure WiFi“ WLAN und Passwort eingeben.
+Unter „Setup“ optional:
 
 - **Lautsprecher-IP**: leer lassen = automatisch suchen
 - **Maximale Lautstärke** (1–100, Standard 60)
@@ -119,11 +119,29 @@ darunter optional:
   gegen ein Token (Anzeige „Homematic IP gekoppelt“ oder die Fehlermeldung). Für eine geänderte
   HCU-Adresse ist ein neuer Schlüssel nötig.
 
-Um das bei einem schon eingerichteten Display nachzutragen: beim Einschalten 5 s auf das Display
-drücken (siehe unten), dann das WLAN-Passwort erneut eingeben und die HCU-Felder ausfüllen.
-
 Nach dem Speichern verbindet sich das Display und startet einmal neu. Die Einstellungen liegen
 im NVS und bleiben bei Updates erhalten.
+
+### Web-Oberfläche im Heimnetz
+
+Ist das Display mit dem WLAN verbunden, ist dieselbe Oberfläche immer auch im Heimnetz
+erreichbar, ohne Hotspot und ohne Drücken auf das Display:
+
+**`http://<IP-des-Displays>/config`** (oder `http://sonos-display.local/config`)
+
+Die IP steht im Router bzw. im seriellen Log („Web interface: …“). Menü:
+
+- **Configure WiFi**: anderes WLAN oder neues Passwort. Das Display verbindet sich damit und
+  startet neu. Klappt die Verbindung nicht, öffnet es nach dem Neustart den Hotspot.
+- **Setup**: Lautsprecher-IP, maximale Lautstärke, Homematic IP (HCU-Adresse,
+  Aktivierungsschlüssel zum Koppeln). Nach „Save“ startet das Display neu.
+- **Update**: Firmware-Datei (`firmware.bin`) vom Rechner hochladen.
+- **Online-Update (GitHub)**: zeigt die installierte Version; der Knopf sucht sofort nach einer
+  neuen Version und installiert sie gleich (ohne zu warten, bis der Bildschirm aus ist).
+- **Info**, **Restart**
+
+Die Oberfläche hat kein Passwort: Jeder im Heimnetz kann sie öffnen. Gespeicherte Passwörter
+und das HCU-Token zeigt sie nicht an.
 
 **WLAN neu einrichten am Gerät:** Beim Einschalten den Finger auf das Display legen und
 5 s liegen lassen (Countdown oben). Das Display achtet dafür etwa 8 s nach dem Einschalten auf

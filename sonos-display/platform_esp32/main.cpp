@@ -27,6 +27,7 @@
 #include <cctype>
 #include <cstdio>
 #include <ctime>
+#include <vector>
 
 #include "lvgl.h"
 
@@ -85,6 +86,9 @@ WiFiManagerParameter* hcuHostParam = nullptr;
 WiFiManagerParameter* hcuKeyParam = nullptr;
 bool appStarted = false;
 bool restartAfterSetup = false;  // new settings from the portal take effect after a restart
+uint32_t restartAtMs = 0;        // while the app runs: restart once the save page is delivered
+bool installUpdateNow = false;   // "Online-Update" in the web interface: install without waiting
+bool onlineCheckRequested = false;
 bool updateMessageShown = false;
 uint64_t nextUpdateCheckMs = 0;
 
@@ -133,6 +137,82 @@ void onPortalSaved() {
     LOGI("Setup: speaker IP \"%s\", max volume %d, HCU \"%s\"%s", settings.speakerIp.c_str(),
          settings.maxVolume, settings.hcuHost.c_str(), hcuKey.empty() ? "" : " (pairing at next start)");
     restartAfterSetup = true;
+}
+
+// WLAN changed in the web interface while the app runs: start fresh with the new network.
+void onPortalWifiSaved() {
+    if (appStarted) restartAfterSetup = true;
+}
+
+// Firmware upload via the web interface (WiFiManager restarts by itself when it succeeds).
+void onPortalUploadStarts() {
+    screen->setSystemMessage(LV_SYMBOL_DOWNLOAD " Firmware wird hochgeladen – bitte nicht ausstecken");
+    lv_refr_now(nullptr);
+}
+
+const char* updateStateText() {
+    using State = esp_platform::OtaUpdater::State;
+    switch (updater.state()) {
+    case State::Idle: return onlineCheckRequested ? "Die Firmware ist aktuell." : "Bereit.";
+    case State::Checking: return "Suche nach einer neuen Version…";
+    case State::Available: return "Neue Version gefunden, Installation startet…";
+    case State::Installing: return "Wird installiert…";
+    case State::Installed: return "Installiert, Neustart…";
+    case State::Failed: return "Fehlgeschlagen (kein Internet oder GitHub nicht erreichbar).";
+    }
+    return "";
+}
+
+// Page /onlineupdate: shows the update state; the button (POST) checks GitHub and installs
+// a newer version right away, without waiting for the screen to go off.
+void handleOnlineUpdatePage() {
+    WebServer& server = *wifiManager.server;
+    using State = esp_platform::OtaUpdater::State;
+    if (server.method() == HTTP_POST) {
+        const State state = updater.state();
+        if (state == State::Idle || state == State::Failed || state == State::Available) {
+            onlineCheckRequested = true;
+            installUpdateNow = true;
+            if (state != State::Available) updater.checkNow();
+        }
+        server.sendHeader("Location", "/onlineupdate");
+        server.send(303, "text/plain", "");
+        return;
+    }
+    const State state = updater.state();
+    const bool busy = state == State::Checking || state == State::Available ||
+                      state == State::Installing || state == State::Installed || installUpdateNow;
+    String page = "<!DOCTYPE html><html lang='de'><head><meta charset='utf-8'>"
+                  "<meta name='viewport' content='width=device-width,initial-scale=1'>";
+    if (busy) page += "<meta http-equiv='refresh' content='3'>";
+    page += "<title>Online-Update</title><style>body{font-family:sans-serif;max-width:420px;margin:2em auto;"
+            "padding:0 1em}button{width:100%;padding:.8em;font-size:1.1em}</style></head><body>"
+            "<h2>Online-Update</h2><p>Installierte Version: <b>";
+    page += String(SONOS_FIRMWARE_VERSION);
+    page += "</b></p><p>";
+    page += updateStateText();
+    if (state == State::Installing) {
+        page += ' ';
+        page += String(updater.progressPercent());
+        page += " %";
+    }
+    page += "</p>";
+    if (!busy) {
+        page += "<form method='post' action='/onlineupdate'><button>Jetzt auf GitHub suchen "
+                "und installieren</button></form>";
+    }
+    page += "<p><a href='/'>Zurück</a></p></body></html>";
+    server.send(200, "text/html; charset=utf-8", page);
+}
+
+// Extra routes of the web interface; called each time WiFiManager (re)creates its server.
+void addWebRoutes() {
+    WebServer& server = *wifiManager.server;
+    server.on("/config", [] {  // fixed address to remember: http://<IP>/config
+        wifiManager.server->sendHeader("Location", "/");
+        wifiManager.server->send(302, "text/plain", "");
+    });
+    server.on("/onlineupdate", handleOnlineUpdatePage);
 }
 
 // Waits while a finger stays on the screen; true if it stayed for kWifiResetHoldMs.
@@ -220,7 +300,8 @@ void handleFirmwareUpdate() {
     const sonos::TransportState transport = controller->state().transport;
     const bool musicPlaying = transport == sonos::TransportState::Playing ||
                               transport == sonos::TransportState::Transitioning;
-    if (state == State::Available && controller->isScreenOff() && !musicPlaying) {
+    if (installUpdateNow && (state == State::Idle || state == State::Failed)) installUpdateNow = false;
+    if (state == State::Available && (installUpdateNow || (controller->isScreenOff() && !musicPlaying))) {
         LOGI("Update: installing version %d", updater.availableVersion());
         updater.install();
     }
@@ -292,6 +373,18 @@ void onUiTick(lv_timer_t* /*timer*/) {
             esp_platform::OtaUpdater::rejectFirmware();
         }
     } else {
+        if (restartAfterSetup && restartAtMs == 0) {
+            restartAtMs = millis() + 1500;  // the browser gets the confirmation page first
+            screen->setSystemMessage(LV_SYMBOL_OK " Gespeichert – Neustart…");
+        }
+        if (restartAtMs != 0 && static_cast<int32_t>(millis() - restartAtMs) >= 0) ESP.restart();
+        // The web interface stays reachable in the home network (http://<IP>/config), also
+        // once a setup hotspot from the start has closed.
+        if (!wifiManager.getWebPortalActive() && !wifiManager.getConfigPortalActive() &&
+            WiFi.status() == WL_CONNECTED) {
+            wifiManager.startWebPortal();
+            LOGI("Web interface: http://%s/config", WiFi.localIP().toString().c_str());
+        }
         controller->tick();
         if (homeController) homeController->tick();
         handleFirmwareUpdate();
@@ -356,6 +449,14 @@ void setup() {
     wifiManager.addParameter(hcuHostParam);
     wifiManager.addParameter(hcuKeyParam);
     wifiManager.setSaveParamsCallback(onPortalSaved);
+    wifiManager.setSaveConfigCallback(onPortalWifiSaved);
+    wifiManager.setPreOtaUpdateCallback(onPortalUploadStarts);
+    wifiManager.setWebServerCallback(addWebRoutes);
+    // Menu: WLAN, settings (speaker, volume, Homematic IP), firmware upload, online update
+    static std::vector<const char*> menu = {"wifi", "param", "update", "custom", "sep", "info", "restart"};
+    wifiManager.setMenu(menu);
+    wifiManager.setCustomMenuHTML(
+        "<form action='/onlineupdate' method='get'><button>Online-Update (GitHub)</button></form><br/>\n");
     wifiManager.setConfigPortalBlocking(false);
     wifiManager.setConnectTimeout(15);
     const std::string title = "Sonos-Display (Version " + std::to_string(SONOS_FIRMWARE_VERSION) + ")";
