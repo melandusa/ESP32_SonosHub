@@ -126,7 +126,8 @@ Nach dem Speichern verbindet sich das Display und startet einmal neu. Die Einste
 im NVS und bleiben bei Updates erhalten.
 
 **WLAN neu einrichten am Gerät:** Beim Einschalten den Finger auf das Display legen und
-5 s liegen lassen (Countdown oben). Dann sind die WLAN-Daten gelöscht und der Hotspot öffnet sich.
+5 s liegen lassen (Countdown oben). Das Display achtet dafür etwa 8 s nach dem Einschalten auf
+Berührung; der Start dauert dann in dieser Zeit entsprechend länger. Dann sind die WLAN-Daten gelöscht und der Hotspot öffnet sich.
 
 ### Firmware-Updates per WLAN
 

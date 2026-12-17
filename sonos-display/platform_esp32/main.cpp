@@ -42,6 +42,9 @@ constexpr uint32_t kUiTickMs = 30;
 
 // Holding a finger on the screen this long during startup erases the WLAN credentials.
 constexpr uint32_t kWifiResetHoldMs = 5000;
+// After power-up the display watches the screen this long for that finger. Before, it looked
+// only once at the very start, so a finger put on a moment later was missed.
+constexpr uint32_t kBootTouchWindowMs = 8000;
 
 // Firmware updates: published by .github/workflows/release.yml
 constexpr const char* kUpdateManifestUrl =
@@ -150,6 +153,16 @@ bool wifiResetRequested() {
             lv_refr_now(nullptr);  // draw without processing the touch as a tap
         }
         delay(50);
+    }
+    return false;
+}
+
+// Watches the screen during the boot window; true if a finger held it for kWifiResetHoldMs.
+bool wifiResetRequestedAtBoot() {
+    const uint32_t start = millis();
+    while (millis() - start < kBootTouchWindowMs) {
+        if (wifiResetRequested()) return true;  // returns at once if nothing touches the screen
+        delay(20);
     }
     return false;
 }
@@ -321,7 +334,7 @@ void setup() {
     screen->setVersionText("Version " + std::to_string(SONOS_FIRMWARE_VERSION));
 
     WiFi.mode(WIFI_STA);
-    if (wifiResetRequested()) {
+    if (wifiResetRequestedAtBoot()) {
         LOGI("WLAN credentials erased by touch at startup");
         wifiManager.resetSettings();
     }
