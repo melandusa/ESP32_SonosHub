@@ -5,9 +5,20 @@ name: Release firmware
 on:
   push:
     tags: ["v*"]
+  # Manual start (Actions → Release firmware → Run workflow): builds an existing tag again,
+  # e.g. after a failed release. Enter the tag name, such as v4.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build, e.g. v4"
+        required: true
+        type: string
 
 permissions:
   contents: write
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   release:
@@ -17,12 +28,14 @@ jobs:
         working-directory: sonos-display
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
 
       - name: Tag must match VERSION
         run: |
           version="$(tr -d '[:space:]' < VERSION)"
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match VERSION ($version)"
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::Tag $TAG does not match VERSION ($version)"
             exit 1
           fi
 
@@ -48,7 +61,13 @@ jobs:
           version="$(tr -d '[:space:]' < VERSION)"
           mkdir -p dist
           cp .pio/build/guition_4848s040/firmware.bin dist/firmware.bin
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/firmware.bin"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/firmware.bin"
           printf '{"version": %s, "url": "%s"}\n' "$version" "$url" > dist/version.json
-          gh release create "$GITHUB_REF_NAME" dist/firmware.bin dist/version.json \
-            --title "Version $version" --notes "Firmware für Guition ESP32-S3-4848S040." --latest
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Release exists (e.g. created without files): add the files, keep its notes
+            gh release upload "$TAG" dist/firmware.bin dist/version.json --clobber
+            gh release edit "$TAG" --title "Version $version" --latest
+          else
+            gh release create "$TAG" dist/firmware.bin dist/version.json \
+              --title "Version $version" --notes "Firmware für Guition ESP32-S3-4848S040." --latest
+          fi
